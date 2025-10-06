@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Echtzeit-Spracherkennung</title>
+    <!-- Tailwind CSS für einfaches, responsives Styling laden -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Zusätzliche Styles für eine bessere Ästhetik */
+        body {
+            font-family: 'Inter', sans-serif;
+            min-height: 100vh;
+            background-color: #f7f9fb;
+        }
+        /* Animation für den aktiven Zustand */
+        .listening-active {
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(34, 197, 94, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+        }
+        /* Responsivität für große Textbereiche */
+        #output-area {
+            min-height: 200px;
+            cursor: text; /* Zeigt an, dass der Text ausgewählt werden kann */
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center p-4">
+
+    <div class="w-full max-w-2xl bg-white shadow-2xl rounded-xl p-6 md:p-10 border border-gray-100">
+
+        <h1 class="text-3xl font-extrabold text-gray-900 mb-2 text-center">
+            🎙️ Echtzeit-Spracherkennung
+        </h1>
+        <p class="text-center text-sm text-gray-500 mb-6">
+            Klicken Sie auf den Button und sprechen Sie. Der Text erscheint in Echtzeit.
+        </p>
+
+        <!-- Status- und Kontrollbereich -->
+        <div class="flex flex-col items-center space-y-4 mb-8">
+            <button id="toggle-listening"
+                    class="
+                        bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg
+                        hover:bg-indigo-700 transition duration-200 ease-in-out
+                        focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:ring-opacity-50
+                        w-full md:w-auto
+                    ">
+                Zuhören starten
+            </button>
+
+            <div id="status-message" class="text-sm font-medium text-gray-600 transition duration-300">
+                Bereit.
+            </div>
+            
+            <div id="mic-indicator" 
+                 class="w-6 h-6 bg-gray-300 rounded-full transition duration-300 flex items-center justify-center">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-white" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M7 4a3 3 0 016 0v4a3 3 0 11-6 0V4zm4 10.93A7.001 7.001 0 0017 8a1 1 0 10-2 0A5 5 0 015 8a1 1 0 00-2 0c0 3.042 1.135 5.824 3 7.938V18a2 2 0 104 0v-2.065z" clip-rule="evenodd" />
+                </svg>
+            </div>
+        </div>
+
+        <!-- Transkribierter Textbereich -->
+        <div class="mb-6">
+            <div class="flex justify-between items-center mb-2">
+                <label for="output-area" class="block text-sm font-medium text-gray-700">
+                    Transkribierter Text:
+                </label>
+                <!-- NEUE Kopieren-Schaltfläche -->
+                <button id="copy-button"
+                        class="text-sm font-medium text-indigo-600 hover:text-indigo-800 transition duration-150 flex items-center p-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50"
+                        title="Text in die Zwischenablage kopieren">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                        <path d="M7 9a2 2 0 012-2h6a2 2 0 012 2v6a2 2 0 01-2 2H9a2 2 0 01-2-2V9z" />
+                        <path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2V5h6a2 2 0 00-2-2H5z" />
+                    </svg>
+                    Kopieren
+                </button>
+            </div>
+
+            <!-- Der Textbereich selbst -->
+            <div id="output-area"
+                 class="p-4 bg-gray-50 border border-gray-200 rounded-lg text-gray-800 text-base leading-relaxed break-words whitespace-pre-wrap shadow-inner overflow-y-auto"
+                 contenteditable="true"
+                 title="Klicken Sie hier, um den Text manuell zu bearbeiten">
+                Hier erscheint der transkribierte Text...
+            </div>
+            
+            <!-- Bestätigung für das Kopieren -->
+            <div id="copy-status" class="mt-2 text-sm font-semibold text-green-600 opacity-0 transition-opacity duration-300">
+                <!-- Text wird hier per JS eingefügt -->
+            </div>
+        </div>
+        
+        <!-- Hinweis und Fehlerbereich -->
+        <div id="error-alert" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" role="alert">
+            <strong class="font-bold">Fehler: </strong>
+            <span id="error-text" class="block sm:inline"></span>
+        </div>
+
+    </div>
+
+    <script>
+        // 1. Initialisierung der Web Speech API und Elemente
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        const outputArea = document.getElementById('output-area');
+        const toggleButton = document.getElementById('toggle-listening');
+        const copyButton = document.getElementById('copy-button'); // NEU
+        const copyStatus = document.getElementById('copy-status'); // NEU
+        const statusMessage = document.getElementById('status-message');
+        const micIndicator = document.getElementById('mic-indicator');
+        const errorAlert = document.getElementById('error-alert');
+        const errorText = document.getElementById('error-text');
+
+        let recognition = null;
+        let isListening = false;
+        let finalTranscript = '';
+
+        if (!SpeechRecognition) {
+            // Fehlermeldung, falls die API nicht unterstützt wird
+            errorText.textContent = 'Ihr Browser unterstützt die Web Speech API leider nicht.';
+            errorAlert.classList.remove('hidden');
+            toggleButton.disabled = true;
+            copyButton.disabled = true; // Button deaktivieren
+            statusMessage.textContent = 'API nicht verfügbar.';
+        } else {
+            // Konfiguration der Spracherkennung
+            recognition = new SpeechRecognition();
+            recognition.continuous = true; 
+            recognition.interimResults = true; 
+            recognition.lang = 'de-DE'; 
+
+            // 2. Event-Handler für die Erkennung
+            
+            recognition.onresult = (event) => {
+                let interimTranscript = '';
+                
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const transcript = event.results[i][0].transcript;
+                    if (event.results[i].isFinal) {
+                        finalTranscript += transcript + '.\n'; 
+                    } else {
+                        interimTranscript += transcript;
+                    }
+                }
+                
+                // Setze den Inhalt des bearbeitbaren Divs
+                outputArea.textContent = finalTranscript + interimTranscript;
+                
+                // Scrolle automatisch zum Ende des Textes
+                outputArea.scrollTop = outputArea.scrollHeight;
+                
+                // Platzhaltertext entfernen, falls vorhanden
+                if (outputArea.textContent.includes('Hier erscheint der transkribierte Text...')) {
+                    outputArea.textContent = outputArea.textContent.replace('Hier erscheint der transkribierte Text...', '').trim();
+                }
+            };
+
+            recognition.onstart = () => {
+                isListening = true;
+                toggleButton.textContent = 'Zuhören stoppen';
+                toggleButton.classList.remove('bg-indigo-600', 'hover:bg-indigo-700');
+                toggleButton.classList.add('bg-red-600', 'hover:bg-red-700');
+                
+                statusMessage.textContent = 'Zuhören... (Sprechen Sie jetzt)';
+                micIndicator.classList.remove('bg-gray-300');
+                micIndicator.classList.add('bg-green-500', 'listening-active');
+                errorAlert.classList.add('hidden'); 
+            };
+
+            recognition.onend = () => {
+                isListening = false;
+                toggleButton.textContent = 'Zuhören starten';
+                toggleButton.classList.remove('bg-red-600', 'hover:bg-red-700');
+                toggleButton.classList.add('bg-indigo-600', 'hover:bg-indigo-700');
+
+                statusMessage.textContent = 'Bereit.';
+                micIndicator.classList.remove('bg-green-500', 'listening-active');
+                micIndicator.classList.add('bg-gray-300');
+                
+                // Starte neu, wenn die Erkennung automatisch beendet wurde
+                if (recognition.continuous && isListening) {
+                    recognition.start();
+                }
+            };
+
+            recognition.onerror = (event) => {
+                statusMessage.textContent = 'Fehler aufgetreten.';
+                errorText.textContent = `Spracherkennungsfehler: ${event.error}. Stellen Sie sicher, dass das Mikrofon aktiviert ist.`;
+                errorAlert.classList.remove('hidden');
+                
+                isListening = false;
+                if (recognition) recognition.stop();
+            };
+            
+            // 3. Schaltflächen-Logik für Start/Stopp
+            toggleButton.addEventListener('click', () => {
+                if (isListening) {
+                    isListening = false;
+                    recognition.stop();
+                    statusMessage.textContent = 'Aufnahme beendet. Klicken Sie zum Fortfahren.';
+                } else {
+                    // Verwende den aktuellen Inhalt des Divs als Basis, falls der Benutzer ihn bearbeitet hat
+                    finalTranscript = outputArea.textContent.trim() === 'Hier erscheint der transkribierte Text...' ? '' : outputArea.textContent;
+                    recognition.start();
+                }
+            });
+            
+            // 4. NEUE Logik zum Kopieren des Textes
+            copyButton.addEventListener('click', () => {
+                const textToCopy = outputArea.textContent.trim();
+                
+                if (textToCopy === '' || textToCopy === 'Hier erscheint der transkribierte Text...') {
+                    showCopyStatus('Nichts zum Kopieren vorhanden.', 'text-red-600');
+                    return;
+                }
+                
+                // Temporäres Textfeld erstellen, um den Text auszuwählen und zu kopieren
+                const tempInput = document.createElement('textarea');
+                tempInput.value = textToCopy;
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                
+                let success = false;
+                try {
+                    // Veralteter, aber in iFrame-Umgebungen oft notwendiger Kopierbefehl
+                    success = document.execCommand('copy'); 
+                } catch (err) {
+                    console.error('Kopieren fehlgeschlagen:', err);
+                }
+                
+                // Temporäres Feld entfernen
+                document.body.removeChild(tempInput);
+
+                if (success) {
+                    showCopyStatus('Text erfolgreich in die Zwischenablage kopiert!', 'text-green-600');
+                } else {
+                    // Fallback: Benutzer zur manuellen Auswahl auffordern
+                    showCopyStatus('Kopieren fehlgeschlagen. Bitte manuell auswählen und kopieren.', 'text-red-600');
+                }
+            });
+
+            // Funktion zur Anzeige des Kopierstatus
+            function showCopyStatus(message, colorClass) {
+                // Setze Stil und Text
+                copyStatus.textContent = message;
+                copyStatus.className = `mt-2 text-sm font-semibold ${colorClass} opacity-100 transition-opacity duration-300`;
+
+                // Blende die Nachricht nach 3 Sekunden wieder aus
+                setTimeout(() => {
+                    copyStatus.classList.remove('opacity-100');
+                    copyStatus.classList.add('opacity-0');
+                }, 3000);
+            }
+
+            // 5. Initialer Text im Ausgabebereich beim Laden
+            window.onload = () => {
+                if (outputArea.textContent.trim() === '') {
+                     outputArea.textContent = 'Hier erscheint der transkribierte Text...';
+                }
+            };
+        }
+    </script>
+</body>
+</html>
